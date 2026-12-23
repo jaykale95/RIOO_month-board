@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Month Board</title>
+<style>
+body{margin:0;padding:20px;font:15px/1.4 system-ui,sans-serif;background:#f3f4f7;color:#171b2e}
+main{max-width:1000px;margin:auto}
+.tiles{display:flex;gap:12px;flex-wrap:wrap}
+.tile{background:#fff;padding:14px 18px;border-radius:10px;flex:1;min-width:130px;border-top:4px solid var(--c,#8890a8)}
+.tile b{display:block;font-size:28px}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff}
+td,th{padding:8px;border-bottom:1px solid #e3e5ec;text-align:left;white-space:nowrap}
+input,select,button{font:inherit;padding:6px 8px;border:1px solid #c8ccd8;border-radius:6px;background:#fff}
+button{background:#171b2e;color:#fff;cursor:pointer}
+.Late{color:#c62828;font-weight:700}.Soon{color:#a86200;font-weight:700}.OK,.Done{color:#1b7a45}
+form{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+</head>
+<body><main id="app">Loading…</main>
+<script>
+// 1. Fill these in (all three are safe to be public)
+const SUPABASE_URL='https://fbgxbwtpvvcvjehhqaeg.supabase.co', ANON_KEY='sb_publishable_kKiHMXtoS-8n37A-rXQmig_VkZV6tnT', GA_ID='G-BZJ5XQQRL4';
+
+const token=new URLSearchParams(location.search).get('client');
+window.dataLayer=window.dataLayer||[];
+function gtag(){dataLayer.push(arguments)}
+gtag('js',new Date());
+// keep the client token out of analytics
+gtag('config',GA_ID,{page_location:location.origin+location.pathname,page_referrer:''});
+document.head.append(Object.assign(document.createElement('script'),{async:true,src:'https://www.googletagmanager.com/gtag/js?id='+GA_ID}));
+
+const db=supabase.createClient(SUPABASE_URL,ANON_KEY);
+const app=document.getElementById('app');
+const STAGES=['Idea','Script','Shoot','Edit','Client review','Approved','Live'];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const day=n=>new Date(Date.now()+n*864e5).toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+function health(p){
+  if(p.status==='Live')return'Done';
+  const approved=p.status==='Approved';
+  if(p.go_live<day(0)||(!approved&&p.due<day(0)))return'Late';
+  if(!approved&&p.due<=day(2))return'Soon';
+  return'OK';
+}
+const waiting=p=>p.status==='Client review'?'Client':p.owner;
+let posts=[],clients=[],filter='';
+
+async function load(){
+  const [c,p]=await Promise.all([db.from('clients').select(),db.from('posts').select().order('go_live')]);
+  if(c.error||p.error)return app.textContent=(c.error||p.error).message;
+  clients=c.data;posts=p.data.filter(x=>x.go_live.slice(0,7)===day(0).slice(0,7)||health(x)==='Late');
+  render();
+}
+function render(){
+  const n=h=>posts.filter(p=>health(p)===h).length;
+  const count=t=>posts.filter(p=>p.type===t&&p.go_live.slice(0,7)===day(0).slice(0,7)).length;
+  const who={};posts.filter(p=>p.status!=='Live').forEach(p=>who[waiting(p)]=(who[waiting(p)]||0)+1);
+  const rows=posts.filter(p=>!filter||(p.status!=='Live'&&waiting(p)===filter));
+  app.innerHTML=`<h1>${esc(clients[0]?.name||'')}: this month</h1>
+  <p>Reels ${count('Reel')}/4, statics ${count('Static')}/4 · <button id="share">Copy client link</button></p>
+  <div class="tiles">${[['Late','Late','#c62828'],['Due in 2 days','Soon','#e59500'],['On track','OK','#1b7a45'],['Live','Done','#3552c4']].map(([l,k,col])=>`<div class="tile" style="--c:${col}">${l}<b>${n(k)}</b></div>`).join('')}</div>
+  <p>Waiting on: ${Object.entries(who).map(([w,k])=>`<button data-who="${esc(w)}">${esc(w)} (${k})</button>`).join(' ')} <button data-who="">Show all</button></p>
+  <div class="wrap"><table><tr><th>Post<th>Type<th>Owner<th>Due<th>Go-live<th>Status<th>Health</tr>
+  ${rows.map(p=>`<tr data-id="${p.id}"><td>${esc(p.title)}<td>${p.type}
+  <td><input name="owner" value="${esc(p.owner)}" size="8"><td><input type="date" name="due" value="${p.due}"><td><input type="date" name="go_live" value="${p.go_live}">
+  <td><select name="status">${STAGES.map(s=>`<option ${s===p.status?'selected':''}>${s}</option>`).join('')}</select><td class="${health(p)}">${health(p)}</tr>`).join('')}</table></div>
+  <form id="add"><input name="title" placeholder="New post title" required><select name="type"><option>Reel<option>Static</select><input name="owner" placeholder="Owner" required><label>Due <input type="date" name="due" required></label><label>Go-live <input type="date" name="go_live" required></label><button>Add post</button></form>`;
+}
+app.addEventListener('change',async e=>{
+  const id=e.target.closest('tr')?.dataset.id;if(!id)return;
+  const p=posts.find(x=>x.id===id),{name,value}=e.target,old=p[name];
+  if(!value)return render();
+  const {error}=await db.from('posts').update({[name]:value}).eq('id',id);
+  if(error)alert(error.message);
+  else if(name==='status'){
+    gtag('event','status_changed',{from_status:old,to_status:value,post_type:p.type});
+    if(value==='Approved')gtag('event','post_approved',{on_time:day(0)<=p.due?'yes':'no'});
+  }
+  load();
+});
+app.addEventListener('click',async e=>{
+  if(e.target.dataset.who!==undefined){filter=e.target.dataset.who;render()}
+  if(e.target.id==='share'){
+    const link=location.origin+location.pathname+'?client='+clients[0].share_token;
+    await navigator.clipboard.writeText(link);e.target.textContent='Copied';
+    gtag('event','client_link_copied');
+  }
+});
+app.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const f=Object.fromEntries(new FormData(e.target));
+  if(e.target.id==='login'){
+    const {error}=await db.auth.signInWithPassword(f);
+    return error?alert(error.message):load();
+  }
+  const {error}=await db.from('posts').insert({...f,client_id:clients[0].id});
+  if(error)alert(error.message);else load();
+});
+async function start(){
+  if(token){
+    const {data,error}=await db.rpc('client_view',{token});
+    if(error||!data.length)return app.textContent='This link has no posts for this month. Please check it with your brand manager.';
+    gtag('event','client_view_opened');
+    app.innerHTML=`<h1>${esc(data[0].client)}: your month</h1><div class="wrap"><table><tr><th>Post<th>Type<th>Go-live<th>Status</tr>${data.map(p=>`<tr><td>${esc(p.title)}<td>${p.type}<td>${p.go_live}<td>${p.status==='Client review'?'<b>Waiting for your review</b>':p.status}</tr>`).join('')}</table></div>`;
+    return;
+  }
+  const {data}=await db.auth.getSession();
+  if(data.session)return load();
+  app.innerHTML='<h1>Team sign in</h1><form id="login"><input name="email" type="email" placeholder="Email" required><input name="password" type="password" placeholder="Password" required><button>Sign in</button></form>';
+}
+start();
+</script>
+</body>
+</html>
